@@ -308,9 +308,11 @@ func killRound(state *storage.NetworkState, r *round.State,
 		// inside the NodeMap before finally removing it in order to prevent
 		// infinite growth.
 		state.GetRoundMap().DeleteRound(roundId)
-	} else if isFirstToClear := numClearedNodes == 1; isFirstToClear {
-		// Ensure we only store round metrics for the first node to kill
+	} else if isFirstToClear := numClearedNodes == 1 || numClearedNodes == 0; isFirstToClear {
+		// Ensure we only store round metrics for the first entity to kill
 		// the round in order to prevent pointless duplicate inserts.
+		// Note: numClearedNodes == 0 handles timeouts where permissioning
+		// kills the round before any node reports clearing.
 		go func() {
 			// Attempt to insert the RoundMetric for the failed round
 			StoreRoundMetric(roundInfo, r.GetRoundState(), 0)

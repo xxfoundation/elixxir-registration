@@ -18,7 +18,55 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"strings"
 )
+
+// stripStackTrace removes verbose Go stack traces from error messages to reduce
+// bandwidth usage when transmitting errors to servers.
+// It preserves the first meaningful error line and context, but removes file paths
+// and line numbers that make up the bulk of the message size.
+func stripStackTrace(errorMsg string) string {
+	if errorMsg == "" {
+		return errorMsg
+	}
+
+	lines := strings.Split(errorMsg, "\n")
+	var cleaned []string
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+
+		// Skip empty lines
+		if trimmed == "" {
+			continue
+		}
+
+		// Skip lines that are clearly stack trace entries (contain file paths with line numbers)
+		// These typically look like: "gitlab.com/elixxir/server/io.VerifyServersOnline /builds/elixxir/server/io/transmitAskOnline.go:76"
+		// or "runtime.goexit /usr/local/go/src/runtime/asm_amd64.s:1594"
+		if strings.Contains(trimmed, ".go:") || strings.Contains(trimmed, ".s:") {
+			continue
+		}
+
+		// Keep lines that contain error context but aren't stack traces
+		cleaned = append(cleaned, trimmed)
+	}
+
+	// If we stripped everything (shouldn't happen), return first line
+	if len(cleaned) == 0 && len(lines) > 0 {
+		return lines[0]
+	}
+
+	// Join cleaned lines with single space for readability
+	result := strings.Join(cleaned, " ")
+
+	// Limit to reasonable length (500 chars should be plenty for error context)
+	if len(result) > 500 {
+		result = result[:497] + "..."
+	}
+
+	return result
+}
 
 // Tracks the current global state of a round
 type State struct {
@@ -194,6 +242,14 @@ func (s *State) SetRealtimeCompletedTs(ts int64) {
 func (s *State) AppendError(roundError *pb.RoundError) {
 	s.mux.Lock()
 	defer s.mux.Unlock()
+
+	// Guard against nil roundError
+	if roundError == nil {
+		return
+	}
+
+	// Strip verbose stack traces to reduce bandwidth and storage
+	roundError.Error = stripStackTrace(roundError.Error)
 
 	for _, e := range s.roundErrors {
 		if e.String() == roundError.String() {
